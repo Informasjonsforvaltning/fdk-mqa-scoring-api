@@ -1,4 +1,4 @@
-use diesel::sql_types::Double;
+use diesel::sql_types::{BigInt, Double};
 
 use super::schema::*;
 
@@ -29,4 +29,16 @@ pub struct DimensionAggregateRow {
     pub score: f64,
     #[diesel(sql_type = Double)]
     pub max_score: f64,
+}
+
+#[derive(QueryableByName)]
+pub struct DimensionAggregateCountRow {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub id: String,
+    #[diesel(sql_type = Double)]
+    pub score: f64,
+    #[diesel(sql_type = Double)]
+    pub max_score: f64,
+    #[diesel(sql_type = BigInt)]
+    pub datasets: i64,
 }
