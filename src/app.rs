@@ -13,12 +13,14 @@ use crate::{
         assessments::{assessment_graph, assessments, update_assessment},
         health::{ping, ready},
         metrics::metrics,
-        scores::scores,
+        scores::{scores, scores_aggregate},
     },
     metrics::{register_metrics, HttpMetrics},
 };
 
-pub fn app(pool: PgPool) -> App<
+pub fn app(
+    pool: PgPool,
+) -> App<
     impl ServiceFactory<
         ServiceRequest,
         Response = ServiceResponse<EitherBody<BoxBody>>,
@@ -43,6 +45,7 @@ pub fn app(pool: PgPool) -> App<
         .service(update_assessment)
         .service(assessments)
         .service(scores)
+        .service(scores_aggregate)
         .service(SwaggerUi::new("/swagger-ui/{_:.*}").url("/openapi.json", openapi.clone()))
 }
 
@@ -286,10 +289,9 @@ mod tests {
             test::call_service(&app, store_assessment_request(ASSESSMENT_ID).to_request()).await;
         assert!(resp.status().is_success());
 
-        let expected = crate::rdf::turtle_to_jsonld(
-            post_fixture()["turtle_assessment"].as_str().unwrap(),
-        )
-        .unwrap();
+        let expected =
+            crate::rdf::turtle_to_jsonld(post_fixture()["turtle_assessment"].as_str().unwrap())
+                .unwrap();
 
         let req = TestRequest::get()
             .insert_header(("Origin", ORIGIN))
@@ -317,6 +319,71 @@ mod tests {
             .to_request();
         let body: Value = test::call_and_read_body_json(&app, req).await;
         assert_eq!(body, score_fixture());
+    }
+
+    fn aggregate_request(body: Value) -> TestRequest {
+        TestRequest::post()
+            .insert_header(ContentType::json())
+            .insert_header(("Origin", ORIGIN))
+            .set_json(body)
+            .uri("/api/scores/aggregate")
+    }
+
+    #[actix_web::test]
+    async fn returns_aggregate_for_dataset_uris() {
+        setup();
+        let app = test::init_service(app(PgPool::new().unwrap())).await;
+
+        let resp =
+            test::call_service(&app, store_assessment_request(ASSESSMENT_ID).to_request()).await;
+        assert!(resp.status().is_success());
+
+        // Duplicates and unscored URIs must not affect the count or the averages.
+        let req = aggregate_request(serde_json::json!({
+            "datasets": ["https://dataset.foo", "https://dataset.foo", "https://dataset.unscored"]
+        }))
+        .to_request();
+        let body: Value = test::call_and_read_body_json(&app, req).await;
+
+        let expected_aggregations = score_fixture()["aggregations"].clone();
+        let sum = |field: &str| -> f64 {
+            expected_aggregations
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a[field].as_f64().unwrap())
+                .sum()
+        };
+
+        assert_eq!(body["count"], 1);
+        assert_eq!(body["aggregations"], expected_aggregations);
+        assert_eq!(body["score"].as_f64().unwrap(), sum("score"));
+        assert_eq!(body["max_score"].as_f64().unwrap(), sum("max_score"));
+    }
+
+    #[actix_web::test]
+    async fn returns_empty_aggregate_for_unknown_dataset_uris() {
+        setup();
+        let app = test::init_service(app(PgPool::new().unwrap())).await;
+
+        let req =
+            aggregate_request(datasets_request("https://dataset.does-not-exist")).to_request();
+        let body: Value = test::call_and_read_body_json(&app, req).await;
+
+        assert_eq!(
+            body,
+            serde_json::json!({ "count": 0, "score": 0.0, "max_score": 0.0, "aggregations": [] })
+        );
+    }
+
+    #[actix_web::test]
+    async fn rejects_invalid_aggregate_request() {
+        setup();
+        let app = test::init_service(app(PgPool::new().unwrap())).await;
+
+        let req = aggregate_request(serde_json::json!({ "foo": "bar" })).to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
     #[actix_web::test]

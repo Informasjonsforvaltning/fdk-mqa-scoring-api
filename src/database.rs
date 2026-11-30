@@ -1,4 +1,7 @@
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use diesel::{
     expression_methods::ExpressionMethods,
@@ -10,7 +13,9 @@ use diesel::{
 use uuid::Uuid;
 
 use crate::{
-    db_models::{DatasetAssessment, DimensionAggregateRow, DimensionRow},
+    db_models::{
+        DatasetAssessment, DimensionAggregateCountRow, DimensionAggregateRow, DimensionRow,
+    },
     models, mqa_dimensions, schema,
 };
 
@@ -364,18 +369,61 @@ impl PgConn {
             )
             .collect();
 
-        result.sort_by(|a, b| {
-            let a_pos = mqa_dimensions::DIMENSION_ORDER
-                .iter()
-                .position(|&x| x == a.id)
-                .unwrap_or(usize::MAX);
-            let b_pos = mqa_dimensions::DIMENSION_ORDER
-                .iter()
-                .position(|&x| x == b.id)
-                .unwrap_or(usize::MAX);
-            a_pos.cmp(&b_pos)
-        });
+        sort_by_dimension_order(&mut result);
 
         Ok(result)
     }
+
+    /// Aggregates dimension scores across datasets without loading per-dataset documents.
+    ///
+    /// Duplicate URIs are ignored. Returns the number of distinct scored datasets among
+    /// `dataset_uris` together with the per-dimension averages, sorted by
+    /// [`mqa_dimensions::DIMENSION_ORDER`]. The count is `0` when none of the URIs are scored.
+    pub fn dimension_aggregates_with_count(
+        &mut self,
+        dataset_uris: &[String],
+    ) -> Result<(i64, Vec<models::DimensionAggregate>), DatabaseError> {
+        use diesel::sql_query;
+
+        let uris: Vec<&str> = dataset_uris
+            .iter()
+            .map(String::as_str)
+            .collect::<HashSet<&str>>()
+            .into_iter()
+            .collect();
+
+        let rows: Vec<DimensionAggregateCountRow> = sql_query(
+            "SELECT id, AVG(score)::float8 AS score, AVG(max_score)::float8 AS max_score, \
+             COUNT(DISTINCT dataset_uri)::int8 AS datasets \
+             FROM dimensions WHERE dataset_uri = ANY($1) GROUP BY id",
+        )
+        .bind::<Array<Text>, _>(uris)
+        .get_results(&mut self.0)?;
+
+        let count = rows.iter().map(|row| row.datasets).max().unwrap_or(0);
+
+        let mut aggregations: Vec<models::DimensionAggregate> = rows
+            .into_iter()
+            .map(|row| models::DimensionAggregate {
+                id: row.id,
+                score: row.score,
+                max_score: row.max_score,
+            })
+            .collect();
+
+        sort_by_dimension_order(&mut aggregations);
+
+        Ok((count, aggregations))
+    }
+}
+
+/// Sorts aggregates by [`mqa_dimensions::DIMENSION_ORDER`]; unknown ids go last.
+fn sort_by_dimension_order(aggregates: &mut [models::DimensionAggregate]) {
+    let position = |id: &str| {
+        mqa_dimensions::DIMENSION_ORDER
+            .iter()
+            .position(|&x| x == id)
+            .unwrap_or(usize::MAX)
+    };
+    aggregates.sort_by_key(|a| position(&a.id));
 }

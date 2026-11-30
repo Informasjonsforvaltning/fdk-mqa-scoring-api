@@ -60,6 +60,31 @@ components:
       required:
         - scores
         - aggregations
+    DatasetsAggregate:
+      type: object
+      description: Scores aggregated over a set of datasets.
+      properties:
+        count:
+          type: integer
+          format: int64
+          description: Number of distinct scored datasets among the requested URIs.
+        score:
+          type: number
+          format: double
+          description: Average total dataset score (sum of dimension averages).
+        max_score:
+          type: number
+          format: double
+          description: Average total dataset max score (sum of dimension max averages).
+        aggregations:
+          type: array
+          items:
+            $ref: "#/components/schemas/DimensionAggregate"
+      required:
+        - count
+        - score
+        - max_score
+        - aggregations
     DatasetScore:
       type: object
       properties:
@@ -263,6 +288,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DatasetsScores"
+        "500":
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/scores/aggregate:
+    post:
+      operationId: getScoresAggregate
+      requestBody:
+        description: Dataset URIs to aggregate scores for (duplicates are ignored)
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DatasetsRequest"
+      summary: Get aggregated scores for a set of datasets
+      description: Returns the number of scored datasets and the average score per dimension.
+      responses:
+        "200":
+          description: Aggregate retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DatasetsAggregate"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
           description: Server error
           content:

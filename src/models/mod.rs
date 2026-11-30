@@ -1,5 +1,7 @@
 pub mod dataset_score;
 pub use self::dataset_score::DatasetScore;
+pub mod datasets_aggregate;
+pub use self::datasets_aggregate::DatasetsAggregate;
 pub mod datasets_request;
 pub use self::datasets_request::DatasetsRequest;
 pub mod datasets_scores;
