@@ -1,4 +1,5 @@
 use actix_web::HttpRequest;
+use subtle::ConstantTimeEq;
 
 use crate::{config::API_KEY, error::Error};
 
@@ -10,7 +11,7 @@ pub fn validate_api_key(request: HttpRequest) -> Result<(), Error> {
         .to_str()
         .map_err(|_| Error::Unauthorized("invalid api key".to_string()))?;
 
-    if token == API_KEY.clone() {
+    if bool::from(token.as_bytes().ct_eq(API_KEY.as_bytes())) {
         Ok(())
     } else {
         Err(Error::Unauthorized("Incorrect api key".to_string()))
